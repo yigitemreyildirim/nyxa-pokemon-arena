@@ -75,8 +75,19 @@ Pokemon *initializePokemons(Type types[POKEMON_TYPE_COUNT], Move *moves, int mov
 int calculateDistance(Position pos1, Position pos2);
 void printBoard(const Player *player1, const Player *player2);
 
+// hareket ve savas fonksiyonlari
+int isValidMoveTarget(const Player *player, const Player *otherPlayer, Position target);
+int applyDamage(Pokemon *attacker, Pokemon *defender, const Move *move,Position attackerPosition, Position defenderPosition);
+
 // oyunu baslatmak icin
 void initialize(Type types[POKEMON_TYPE_COUNT],Move **moves, int *outMoveCount,Pokemon **pokemons, int *outPokemonCount,Player *player1, Player *player2);
+
+// tur fonksiyonu
+void roundTurn(int roundNumber, Player *player1, Player *player2, RoundLog *log);
+
+void game(Player *player1, Player *player2);
+void freeMemory(Type types[POKEMON_TYPE_COUNT], Move *moves, int moveCount, Pokemon *pokemons, int pokemonCount);
+
 
 
 // bellek temizleme icin
