@@ -1,4 +1,5 @@
 #include "game.h"
+#include <time.h>
 
 static char *createDynamicString(const char *src) {  //verilen metni dinamik olarak kopyaliyor
     size_t len = strlen(src) + 1;
@@ -9,6 +10,28 @@ static char *createDynamicString(const char *src) {  //verilen metni dinamik ola
     }
     memcpy(dst, src, len);
     return dst;
+}
+
+static int countLines(FILE *filepointer) { // dosyadaki dolu satirlari sayiyor
+    int count = 0;
+    int hasContent = 0;
+    int c;
+
+    while ((c = fgetc(filepointer)) != EOF) {
+        if (c == '\n') {
+            if (hasContent) {
+                count++;
+            }
+            hasContent = 0;
+        } else if (c != ' ' && c != '\t' && c != '\r') {
+            hasContent = 1;
+        }
+    }
+    if (hasContent) { // son satirin sonunda '\n' olmayabilir
+        count++;
+    }
+
+    return count;
 }
 
 void initializeTypes(Type types[POKEMON_TYPE_COUNT]) { //types.txt dosyasindaki 18 tipi ve carpanlari okuyor
@@ -62,15 +85,6 @@ static Type *findTypeByName(Type types[POKEMON_TYPE_COUNT], const char *typeName
     return NULL;
 }
 
-static const Move *findMoveByName(const Move *moves, int moveCount, const char *moveName) {
-    for (int i = 0; i < moveCount; i++) {
-        if (moves[i].name != NULL && strcmp(moves[i].name, moveName) == 0) {
-            return &moves[i];
-        }
-    }
-    return NULL;
-}
-
 Move *initializeMoves(Type types[POKEMON_TYPE_COUNT], int *outMoveCount) { 
     FILE *filepointer = fopen("moves.txt", "r");
     if (filepointer == NULL) {
@@ -78,98 +92,71 @@ Move *initializeMoves(Type types[POKEMON_TYPE_COUNT], int *outMoveCount) {
         exit(EXIT_FAILURE);
     }
 
-    Move *moves = NULL;
-    int count = 0;
-    char line[256];
+    int count = countLines(filepointer); // once satir sayisini buluyoruz
+    if (count == 0) {
+        fprintf(stderr, "moves.txt is empty\n");
+        fclose(filepointer);
+        exit(EXIT_FAILURE);
+    }
 
-    while (fgets(line, sizeof(line), filepointer) != NULL) {
-        line[strcspn(line, "\r\n")] = '\0';
+    fclose(filepointer); // basa donmek icin dosyayi kapatip tekrar aciyoruz
+    filepointer = fopen("moves.txt", "r");
+    if (filepointer == NULL) {
+        fprintf(stderr, "Could not open moves.txt\n");
+        exit(EXIT_FAILURE);
+    }
 
-        // Bos satırları atla
-        if (line[0] == '\0') {
-            continue;
-        }
+    Move *moves = malloc((size_t)count * sizeof(Move)); // dinamik array icin alan belirleme
+    if (moves == NULL) {
+        fprintf(stderr, "Memory allocation failed while reading moves.txt\n");
+        fclose(filepointer);
+        exit(EXIT_FAILURE);
+    }
 
-        char *p1 = strchr(line, '|');  // format: Name|Type|Category|Power|Range
-        if (p1 == NULL) {
-            fprintf(stderr, "Invalid move format in moves.txt: %s\n", line);
+    char moveName[64];
+    char typeStr[64];  //kelime kelime dizilere kaydettim
+    char catStr[64];
+    float powerValue = 0.0f;
+
+    // format: Name Type Category Power (bosluk ile ayrilmis)
+    for (int i = 0; i < count; i++) {
+        if (fscanf(filepointer, "%63s %63s %63s %f", moveName, typeStr, catStr, &powerValue) != 4) {  // buffer overflow onleyici onlem
+            fprintf(stderr, "Invalid move format in moves.txt at line %d\n", i + 1);
+            freeMoves(moves, i); // o ana kadar okunanlari temizliyoruz
             fclose(filepointer);
             exit(EXIT_FAILURE);
         }
-        *p1 = '\0';
-        const char *moveName = line;
-
-        char *typeStr = p1 + 1;
-        char *p2 = strchr(typeStr, '|');  //kelime kelime pointerlara kaydettim
-        if (p2 == NULL) {
-            fprintf(stderr, "Missing type pipe in moves.txt: %s\n", moveName);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p2 = '\0';
-
-        char *catStr = p2 + 1;
-        char *p3 = strchr(catStr, '|');
-        if (p3 == NULL) {
-            fprintf(stderr, "Missing category pipe in moves.txt: %s\n", moveName);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p3 = '\0';
-
-        char *powerStr = p3 + 1;
-        char *p4 = strchr(powerStr, '|');
-        if (p4 == NULL) {
-            fprintf(stderr, "Missing power pipe in moves.txt: %s\n", moveName);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p4 = '\0';
-
-        const char *rangeStr = p4 + 1;
-        (void)rangeStr; // range kategoriye gore ataniyor
 
         Type *matchedType = findTypeByName(types, typeStr);
         if (matchedType == NULL) {
             fprintf(stderr, "Unknown type '%s' for move '%s'\n", typeStr, moveName);
+            freeMoves(moves, i);
             fclose(filepointer);
             exit(EXIT_FAILURE);
         }
 
         AttackType category;
         int range = 0;
-        if (strcmp(catStr, "PHYSICAL") == 0) { //fizikselse range 2 
+        if (strcmp(catStr, "Physical") == 0) { //fizikselse range 2 
             category = PHYSICAL_DAMAGE;
             range = 2;
-        } else if (strcmp(catStr, "SPECIAL") == 0) { // ozelse range 4
+        } else if (strcmp(catStr, "Special") == 0) { // ozelse range 4
             category = SPECIAL_DAMAGE;
             range = 4;
         } else {
             fprintf(stderr, "Invalid category '%s' for move '%s'\n", catStr, moveName);
+            freeMoves(moves, i);
             fclose(filepointer);
             exit(EXIT_FAILURE);
         }
 
-        int power = atoi(powerStr);
+        int power = (int)powerValue;
 
-        Move *resized = realloc(moves, (size_t)(count + 1) * sizeof(Move)); // dinamik array icin alan belirleme
-        if (resized == NULL) {
-            fprintf(stderr, "Memory allocation failed while reading moves.txt\n");
-            for (int k = 0; k < count; k++) {
-                free(moves[k].name);
-            }
-            free(moves);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        moves = resized;
-
-        moves[count].name = createDynamicString(moveName);
-        moves[count].type = matchedType;
-        moves[count].category = category;
-        moves[count].power = power;
-        moves[count].range = range;
-        count++;
+        moves[i].name = createDynamicString(moveName);
+        moves[i].type = matchedType;
+        moves[i].category = category;
+        moves[i].power = power;
+        moves[i].range = range;
     }
 
     fclose(filepointer);
@@ -203,9 +190,14 @@ static void fillTypeEntry(Type *dest, Type types[POKEMON_TYPE_COUNT], const char
 }
 
 Pokemon *initializePokemons(Type types[POKEMON_TYPE_COUNT], Move *moves, int moveCount, int *outPokemonCount) {
-    FILE *filepointer = fopen("pokemons.txt", "r");
+    const char *fileName = "pokemon.txt"; // belgede gecen dosya adi
+    FILE *filepointer = fopen(fileName, "r");
     if (filepointer == NULL) {
-        fprintf(stderr, "Could not open pokemons.txt\n");
+        fileName = "pokemons.txt"; // diger isimle de deniyoruz
+        filepointer = fopen(fileName, "r");
+    }
+    if (filepointer == NULL) {
+        fprintf(stderr, "Could not open pokemon.txt\n");
         exit(EXIT_FAILURE);
     }
 
@@ -215,161 +207,55 @@ Pokemon *initializePokemons(Type types[POKEMON_TYPE_COUNT], Move *moves, int mov
         exit(EXIT_FAILURE);
     }
 
-    Pokemon *pokemons = NULL;
-    int count = 0;
-    char line[512];
+    int count = countLines(filepointer); // once satir sayisini buluyoruz
+    if (count == 0) {
+        fprintf(stderr, "Pokemon file is empty\n");
+        fclose(filepointer);
+        exit(EXIT_FAILURE);
+    }
 
-    while (fgets(line, sizeof(line), filepointer) != NULL) {
-        line[strcspn(line, "\r\n")] = '\0'; // metindeki \r\n degerlerini \0 olarak degistirip cikabilecek hatalari onler
-        if (line[0] == '\0') {
-            continue;
-        }
+    fclose(filepointer); // basa donmek icin dosyayi kapatip tekrar aciyoruz
+    filepointer = fopen(fileName, "r");
+    if (filepointer == NULL) {
+        fprintf(stderr, "Could not open %s\n", fileName);
+        exit(EXIT_FAILURE);
+    }
 
-        // Format: Name|Type1|Type2|MaxHP|Attack|Defense|SpAtk|SpDef|Speed|Move1|
-        char *p1 = strchr(line, '|');
-        if (p1 == NULL) {
-            fprintf(stderr, "Invalid pokemon format in pokemons.txt: %s\n", line);  //ozelliklerin eksiklik kontrolleri
-            freePokemons(pokemons, count);
+    Pokemon *pokemons = malloc((size_t)count * sizeof(Pokemon)); // tam satir sayisi kadar alan
+    if (pokemons == NULL) {
+        fprintf(stderr, "Memory allocation failed while reading pokemon file\n");
+        fclose(filepointer);
+        exit(EXIT_FAILURE);
+    }
+
+    char pokeName[64];
+    char type1Str[64];
+    char type2Str[64];
+    int hpValue, atkValue, defValue, spAtkValue, spDefValue, spdValue;
+
+    // Format: Name Type1 Type2 MaxHP Attack Defense SpAtk SpDef Speed  2. tip yoksa -
+    for (int i = 0; i < count; i++) {
+        if (fscanf(filepointer, "%63s %63s %63s %d %d %d %d %d %d", pokeName, type1Str, type2Str,&hpValue, &atkValue, &defValue, &spAtkValue, &spDefValue, &spdValue) != 9) {
+            fprintf(stderr, "Invalid pokemon format in pokemon file at line %d\n", i + 1);  //ozelliklerin eksiklik kontrolleri
+            freePokemons(pokemons, i);
             fclose(filepointer);
             exit(EXIT_FAILURE);
         }
-        *p1 = '\0';
-        const char *pokeName = line;
 
-        char *type1Str = p1 + 1;
-        char *p2 = strchr(type1Str, '|');
-        if (p2 == NULL) {
-            fprintf(stderr, "Missing Type2 in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p2 = '\0';
-
-        char *type2Str = p2 + 1;
-        char *p3 = strchr(type2Str, '|');
-        if (p3 == NULL) {
-            fprintf(stderr, "Missing MaxHP in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p3 = '\0';
-
-        char *hpStr = p3 + 1;
-        char *p4 = strchr(hpStr, '|');
-        if (p4 == NULL) {
-            fprintf(stderr, "Missing Attack in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p4 = '\0';
-
-        char *atkStr = p4 + 1;
-        char *p5 = strchr(atkStr, '|');
-        if (p5 == NULL) {
-            fprintf(stderr, "Missing Defense in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p5 = '\0';
-
-        char *defStr = p5 + 1;
-        char *p6 = strchr(defStr, '|');
-        if (p6 == NULL) {
-            fprintf(stderr, "Missing SpAtk in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p6 = '\0';
-
-        char *spAtkStr = p6 + 1;
-        char *p7 = strchr(spAtkStr, '|');
-        if (p7 == NULL) {
-            fprintf(stderr, "Missing SpDef in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p7 = '\0';
-
-        char *spDefStr = p7 + 1;
-        char *p8 = strchr(spDefStr, '|');
-        if (p8 == NULL) {
-            fprintf(stderr, "Missing Speed in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p8 = '\0';
-
-        char *spdStr = p8 + 1;
-        char *p9 = strchr(spdStr, '|');
-        if (p9 == NULL) {
-            fprintf(stderr, "Missing moves in pokemons.txt: %s\n", pokeName);
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        *p9 = '\0';
-
-        Pokemon *resized = realloc(pokemons, (size_t)(count + 1) * sizeof(Pokemon));
-        if (resized == NULL) {
-            fprintf(stderr, "Memory allocation failed while reading pokemons.txt\n");
-            freePokemons(pokemons, count);
-            fclose(filepointer);
-            exit(EXIT_FAILURE);
-        }
-        pokemons = resized;
-
-        Pokemon *current = &pokemons[count];
+        Pokemon *current = &pokemons[i];
         memset(current, 0, sizeof(Pokemon)); // yanlis verilerle karsilasmamak icin verileri temizledim
 
         current->name = createDynamicString(pokeName);
         fillTypeEntry(&current->types[0], types, type1Str); // ana tipi
         fillTypeEntry(&current->types[1], types, type2Str); // yna ozelligi
 
-        current->maxHP = atoi(hpStr);  //stringleri sayiya cevirme
+        current->maxHP = hpValue;  //stringleri sayiya cevirme
         current->currentHP = current->maxHP;
-        current->attack = atoi(atkStr);
-        current->defense = atoi(defStr);
-        current->spAtk = atoi(spAtkStr);
-        current->spDef = atoi(spDefStr);
-        current->speed = atoi(spdStr);
-
-        // Satirdaki hamle alanlarinin gecerliligini kontrol et
-        char *cursor = p9 + 1;
-        int moveIdx = 0;
-        while (cursor != NULL && *cursor != '\0') {
-            if (moveIdx >= POKEMON_MOVE_LIMIT) {
-                fprintf(stderr, "Too many moves for pokemon '%s'\n", pokeName);
-                freePokemons(pokemons, count + 1);
-                fclose(filepointer);
-                exit(EXIT_FAILURE);
-            }
-            char *nextPipe = strchr(cursor, '|');
-            if (nextPipe != NULL) {
-                *nextPipe = '\0';
-            }
-
-            const Move *foundMove = findMoveByName(moves, moveCount, cursor);
-            if (foundMove == NULL) {
-                fprintf(stderr, "Unknown move '%s' for pokemon '%s'\n", cursor, pokeName);
-                freePokemons(pokemons, count + 1);
-                fclose(filepointer);
-                exit(EXIT_FAILURE);
-            }
-
-            moveIdx++;
-            if (nextPipe != NULL) {
-                cursor = nextPipe + 1;
-            } else {
-                cursor = NULL;
-            }
-        }
+        current->attack = atkValue;
+        current->defense = defValue;
+        current->spAtk = spAtkValue;
+        current->spDef = spDefValue;
+        current->speed = spdValue;
 
         // benzersiz 4 hamle sec
         int chosenMoves[POKEMON_MOVE_LIMIT] = {0};
@@ -389,8 +275,6 @@ Pokemon *initializePokemons(Type types[POKEMON_TYPE_COUNT], Move *moves, int mov
             current->moves[m] = moves[moveIdxRand];
             current->moves[m].name = createDynamicString(moves[moveIdxRand].name);
         }
-
-        count++;
     }
 
     fclose(filepointer);
@@ -450,6 +334,8 @@ void freeMoves(Move *moves, int moveCount) { // salddiri turlerini isimiz bittig
 }
 
 void initialize(Type types[POKEMON_TYPE_COUNT], Move **moves, int *outMoveCount, Pokemon **pokemons, int *outPokemonCount, Player *player1, Player *player2) {
+    srand((unsigned int)time(NULL)); // rand fonksiyonunun gercekten farkli sayi uretmesi icin
+
     initializeTypes(types);
     *moves = initializeMoves(types, outMoveCount);
     *pokemons = initializePokemons(types, *moves, *outMoveCount, outPokemonCount);

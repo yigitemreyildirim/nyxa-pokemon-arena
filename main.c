@@ -1,5 +1,4 @@
 #include "game.h"
-#include <time.h>
 
 static int hasHealthyPokemon(const Player *player) { // pokemonlarin can kontrolu
     for (int i = 0; i < MAX_PARTY_SIZE; i++) {
@@ -23,7 +22,7 @@ void game(Player *player1, Player *player2) {
         if (resized == NULL) {
             fprintf(stderr, "Memory allocation failed for battle history\n");
             free(logs);
-            return;
+            exit(EXIT_FAILURE);
         }
         logs = resized;
 
@@ -58,8 +57,6 @@ void freeMemory(Type types[POKEMON_TYPE_COUNT], Move *moves, int moveCount, Poke
 }
 
 int main(void) {
-    srand((unsigned int)time(NULL)); // rand fonksiyonunun gercekten farkli sayi uretmesi icin
-
     Type types[POKEMON_TYPE_COUNT];
     Move *moves = NULL;
     int moveCount = 0;
